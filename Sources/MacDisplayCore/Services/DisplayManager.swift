@@ -379,7 +379,9 @@ public final class DisplayManager {
             resolved = screen.localizedName
         }
         if let resolved {
-            UserDefaults.standard.set(resolved, forKey: cacheKey)
+            if UserDefaults.standard.string(forKey: cacheKey) != resolved {
+                UserDefaults.standard.set(resolved, forKey: cacheKey)
+            }
             return resolved
         }
         if let cached = UserDefaults.standard.string(forKey: cacheKey), !cached.isEmpty {
@@ -410,7 +412,9 @@ private func displayReconfigurationCallback(
     _ userInfo: UnsafeMutableRawPointer?
 ) {
     _ = display
-    _ = flags
+    if flags.contains(.beginConfigurationFlag) {
+        return
+    }
     guard let userInfo else { return }
     let manager = Unmanaged<DisplayManager>.fromOpaque(userInfo).takeUnretainedValue()
     manager.handleReconfiguration()

@@ -200,12 +200,17 @@ struct CustomHiDPITab: View {
                         controller.installOverride(for: display, resolutions: stagedResolutions)
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(stagedResolutions.isEmpty)
+                    .disabled(stagedResolutions.isEmpty || controller.isApplyingOverride)
+
+                    if controller.isApplyingOverride {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
 
                     Button("Cycle Display") {
                         controller.cycleDisplay(display)
                     }
-                    .disabled(!controller.canTogglePower || controller.isTurningOffBlocked(for: display))
+                    .disabled(!controller.canTogglePower || controller.isTurningOffBlocked(for: display) || controller.isApplyingOverride)
                     .help("Briefly disables and re-enables this external display to refresh macOS modes")
 
                     Spacer()
@@ -215,6 +220,7 @@ struct CustomHiDPITab: View {
                             controller.removeOverride(for: display)
                             stagedResolutions = []
                         }
+                        .disabled(controller.isApplyingOverride)
                     }
                 }
             } else {

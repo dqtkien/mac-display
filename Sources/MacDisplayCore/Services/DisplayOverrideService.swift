@@ -14,7 +14,7 @@ public enum DisplayOverrideError: LocalizedError {
     }
 }
 
-public final class DisplayOverrideService {
+public final class DisplayOverrideService: @unchecked Sendable {
     public let overridesBaseURL: URL
 
     public init(overridesBaseURL: URL = URL(fileURLWithPath: "/Library/Displays/Contents/Resources/Overrides", isDirectory: true)) {
@@ -130,9 +130,8 @@ public final class DisplayOverrideService {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
         process.arguments = ["-e", script]
 
-        let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
+        process.standardOutput = FileHandle.nullDevice
         process.standardError = stderrPipe
 
         try process.run()

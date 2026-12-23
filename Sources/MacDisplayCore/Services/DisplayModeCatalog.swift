@@ -32,7 +32,7 @@ public enum DisplayModeCatalog {
         }
 
         let groups = buckets.map { key, groupModes in
-            // Deduplicate near-identical refresh rates while keeping native flag.
+            // Sort highest refresh rate first, preferring native flag then lowest mode ID.
             let sorted = groupModes.sorted { lhs, rhs in
                 if abs(lhs.refreshRate - rhs.refreshRate) > 0.05 {
                     return lhs.refreshRate > rhs.refreshRate
@@ -42,14 +42,23 @@ public enum DisplayModeCatalog {
                 }
                 return lhs.ioDisplayModeID < rhs.ioDisplayModeID
             }
+            // Deduplicate near-identical refresh rates (e.g. duplicate 8bpc/10bpc/12bpc modes).
+            var deduped: [DisplayModeInfo] = []
+            deduped.reserveCapacity(sorted.count)
+            for mode in sorted {
+                if let last = deduped.last, abs(last.refreshRate - mode.refreshRate) <= 0.05 {
+                    continue
+                }
+                deduped.append(mode)
+            }
             return DisplayResolutionGroup(
                 logicalWidth: key.logicalWidth,
                 logicalHeight: key.logicalHeight,
                 pixelWidth: key.pixelWidth,
                 pixelHeight: key.pixelHeight,
                 isHiDPI: key.isHiDPI,
-                isNative: sorted.contains(where: \.isNative),
-                modes: sorted
+                isNative: deduped.contains(where: \.isNative),
+                modes: deduped
             )
         }
 

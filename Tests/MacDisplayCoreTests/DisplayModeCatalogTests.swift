@@ -41,4 +41,19 @@ final class DisplayModeCatalogTests: XCTestCase {
         let missing = CustomResolution(logicalWidth: 1792, logicalHeight: 1008, isHiDPI: true)
         XCTAssertFalse(DisplayModeCatalog.hasCustomResolution(missing, in: sampleModes))
     }
+
+    func testDeduplicatesNearIdenticalRefreshRatesPreferringNative() {
+        let dupModes: [DisplayModeInfo] = [
+            DisplayModeInfo(logicalWidth: 2560, logicalHeight: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 60.0, isHiDPI: false, isNative: false, ioDisplayModeID: 1),
+            DisplayModeInfo(logicalWidth: 2560, logicalHeight: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 60.01, isHiDPI: false, isNative: true, ioDisplayModeID: 5),
+            DisplayModeInfo(logicalWidth: 2560, logicalHeight: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 120.0, isHiDPI: false, isNative: false, ioDisplayModeID: 2),
+            DisplayModeInfo(logicalWidth: 2560, logicalHeight: 1440, pixelWidth: 2560, pixelHeight: 1440, refreshRate: 120.0, isHiDPI: false, isNative: false, ioDisplayModeID: 4)
+        ]
+        let groups = DisplayModeCatalog.groupedModes(dupModes, includeLoDPI: true)
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0].modes.count, 2)
+        XCTAssertEqual(groups[0].modes[0].ioDisplayModeID, 2) // lowest ID wins tie at 120Hz
+        XCTAssertTrue(groups[0].modes[1].isNative)          // native wins tie at 60Hz
+        XCTAssertEqual(groups[0].modes[1].ioDisplayModeID, 5)
+    }
 }

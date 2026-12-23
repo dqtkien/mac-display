@@ -34,10 +34,19 @@ public final class AppController {
     public var pendingRevert: PendingModeRevert?
     public var launchAtLoginEnabled: Bool = false
     public var launchAtLoginRequiresApproval: Bool = false
+    public var isApplyingOverride: Bool = false
+
+    public private(set) var currentPowerMode: DisplayPowerMode = .allOn
+    public private(set) var hasBuiltinAndExternal: Bool = false
+    public private(set) var activePhysicalDisplayCount: Int = 0
+    public private(set) var installedOverrideKeys: Set<String> = []
 
     public var selectedSettingsTab: SettingsTab = .displays
     public var selectedDisplayIDForSettings: CGDirectDisplayID?
 
+    private var cachedHiDPIGroups: [CGDirectDisplayID: [DisplayResolutionGroup]] = [:]
+    private var cachedAllGroups: [CGDirectDisplayID: [DisplayResolutionGroup]] = [:]
+    private var statusDismissTask: Task<Void, Never>?
     private var previousExternalCount: Int = 0
     private var revertTimer: Timer?
     private var hasStarted = false
@@ -62,7 +71,7 @@ public final class AppController {
         }
 
         let refreshed = displayManager.refreshDisplays()
-        self.displays = refreshed
+        applyRefreshedDisplays(refreshed, force: true)
         self.previousExternalCount = physicalExternalCount(in: refreshed)
         if selectedDisplayIDForSettings == nil {
             selectedDisplayIDForSettings = refreshed.first(where: { !$0.isBuiltin && !$0.isVirtual })?.displayID
@@ -80,6 +89,8 @@ public final class AppController {
     }
 
     public func shutdown() {
+        statusDismissTask?.cancel()
+        statusDismissTask = nil
         revertTimer?.invalidate()
         revertTimer = nil
         displayManager.stopObserving()
@@ -87,22 +98,17 @@ public final class AppController {
         virtualDisplayService.deactivateAll()
     }
 
-    public var currentPowerMode: DisplayPowerMode {
-        DisplayPowerPlanner.currentPowerMode(displays: displays.map(DisplaySnapshot.init))
-    }
-
-    public var hasBuiltinAndExternal: Bool {
-        let physical = displays.filter { !$0.isVirtual }
-        return physical.contains(where: \.isBuiltin) && physical.contains(where: { !$0.isBuiltin })
-    }
-
     public var canTogglePower: Bool {
         displayManager.isPowerControlSupported
     }
 
+    public func groupedModes(for displayID: CGDirectDisplayID, includeLoDPI: Bool) -> [DisplayResolutionGroup] {
+        (includeLoDPI ? cachedAllGroups[displayID] : cachedHiDPIGroups[displayID]) ?? []
+    }
+
     public func refreshDisplays() {
         let updated = displayManager.refreshDisplays()
-        self.displays = updated
+        applyRefreshedDisplays(updated)
         if let selected = selectedDisplayIDForSettings, !updated.contains(where: { $0.displayID == selected }) {
             selectedDisplayIDForSettings = updated.first?.displayID
         }
@@ -111,9 +117,12 @@ public final class AppController {
     // MARK: - Settings Persistence
 
     public func updateSettings(_ mutate: (inout AppSettings) -> Void) {
+        let oldHotKeys = settings.hotKeys
         mutate(&settings)
         settings.save()
-        reregisterHotKeys()
+        if oldHotKeys != settings.hotKeys {
+            reregisterHotKeys()
+        }
     }
 
     public func resetHotKeysToDefaults() {
@@ -142,14 +151,12 @@ public final class AppController {
             plan,
             successTitle: "\(display.name) \(enabled ? "On" : "Off")",
             successSubtitle: enabled ? "Display reconnected" : "Display disabled",
-            icon: enabled ? "display" : "display.slash"
+            icon: enabled ? "display" : "display"
         )
     }
 
     public func isTurningOffBlocked(for display: DisplayInfo) -> Bool {
-        guard display.isEnabled else { return false }
-        let snapshots = displays.map(DisplaySnapshot.init)
-        return !DisplayPowerPlanner.planToggle(displayID: display.displayID, targetEnabled: false, displays: snapshots).isAllowed
+        display.isEnabled && !display.isVirtual && activePhysicalDisplayCount <= 1
     }
 
     public func setPowerMode(_ mode: DisplayPowerMode) {
@@ -185,7 +192,7 @@ public final class AppController {
             plan,
             successTitle: "External Displays \(turningOn ? "On" : "Off")",
             successSubtitle: nil,
-            icon: turningOn ? "display.2" : "display.slash"
+            icon: turningOn ? "display.2" : "display"
         )
     }
 
@@ -301,33 +308,73 @@ public final class AppController {
     }
 
     public func hasInstalledOverride(for display: DisplayInfo) -> Bool {
-        overrideService.hasInstalledOverride(vendorID: display.identity.vendorID, productID: display.identity.productID)
+        installedOverrideKeys.contains(overrideKey(for: display))
     }
 
     public func installOverride(for display: DisplayInfo, resolutions: [CustomResolution]) {
-        do {
-            try overrideService.installOverride(
-                vendorID: display.identity.vendorID,
-                productID: display.identity.productID,
-                productName: display.name,
-                resolutions: resolutions
-            )
-            lastErrorMessage = nil
-            lastStatusMessage = "Override installed for \(display.name). Cycle display, reconnect cable, or reboot to activate."
-            showHUDIfEnabled(title: "Override Installed", subtitle: "Reconnect or cycle \(display.name)", icon: "checkmark.seal.fill")
-        } catch {
-            showError(error.localizedDescription)
+        guard !isApplyingOverride else { return }
+        isApplyingOverride = true
+        let service = overrideService
+        let vendorID = display.identity.vendorID
+        let productID = display.identity.productID
+        let displayName = display.name
+        let key = overrideKey(for: display)
+
+        Task { [weak self] in
+            let outcome: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    try service.installOverride(
+                        vendorID: vendorID,
+                        productID: productID,
+                        productName: displayName,
+                        resolutions: resolutions
+                    )
+                    return .success(())
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self else { return }
+            self.isApplyingOverride = false
+            switch outcome {
+            case .success:
+                self.installedOverrideKeys.insert(key)
+                self.setTransientStatus("Override installed for \(displayName). Cycle display, reconnect cable, or reboot to activate.")
+                self.showHUDIfEnabled(title: "Override Installed", subtitle: "Reconnect or cycle \(displayName)", icon: "checkmark.seal.fill")
+            case .failure(let error):
+                self.showError(error.localizedDescription)
+            }
         }
     }
 
     public func removeOverride(for display: DisplayInfo) {
-        do {
-            try overrideService.removeOverride(vendorID: display.identity.vendorID, productID: display.identity.productID)
-            lastErrorMessage = nil
-            lastStatusMessage = "Removed override for \(display.name). Reconnect or reboot to refresh modes."
-            showHUDIfEnabled(title: "Override Removed", subtitle: display.name, icon: "trash")
-        } catch {
-            showError(error.localizedDescription)
+        guard !isApplyingOverride else { return }
+        isApplyingOverride = true
+        let service = overrideService
+        let vendorID = display.identity.vendorID
+        let productID = display.identity.productID
+        let displayName = display.name
+        let key = overrideKey(for: display)
+
+        Task { [weak self] in
+            let outcome: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
+                do {
+                    try service.removeOverride(vendorID: vendorID, productID: productID)
+                    return .success(())
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+            guard let self else { return }
+            self.isApplyingOverride = false
+            switch outcome {
+            case .success:
+                self.installedOverrideKeys.remove(key)
+                self.setTransientStatus("Removed override for \(displayName). Reconnect or reboot to refresh modes.")
+                self.showHUDIfEnabled(title: "Override Removed", subtitle: displayName, icon: "trash")
+            case .failure(let error):
+                self.showError(error.localizedDescription)
+            }
         }
     }
 
@@ -447,7 +494,7 @@ public final class AppController {
         let updated = displayManager.refreshDisplays()
         let currentExternalCount = physicalExternalCount(in: updated)
         let prevCount = previousExternalCount
-        self.displays = updated
+        applyRefreshedDisplays(updated)
         self.previousExternalCount = currentExternalCount
 
         if !displayManager.isAutomationSuppressed,
@@ -550,13 +597,70 @@ public final class AppController {
         return nil
     }
 
-    private func showStatus(_ message: String, icon: String) {
+    private func applyRefreshedDisplays(_ updated: [DisplayInfo], force: Bool = false) {
+        if !force && updated == displays {
+            return
+        }
+
+        var hiDPIMap: [CGDirectDisplayID: [DisplayResolutionGroup]] = [:]
+        var allMap: [CGDirectDisplayID: [DisplayResolutionGroup]] = [:]
+        var overrideKeys = Set<String>()
+        var hasBuiltin = false
+        var hasExternal = false
+        var activePhysical = 0
+
+        for display in updated {
+            hiDPIMap[display.displayID] = DisplayModeCatalog.groupedModes(display.availableModes, includeLoDPI: false)
+            allMap[display.displayID] = DisplayModeCatalog.groupedModes(display.availableModes, includeLoDPI: true)
+            if !display.isVirtual {
+                if display.isBuiltin {
+                    hasBuiltin = true
+                } else {
+                    hasExternal = true
+                }
+                if display.isEnabled {
+                    activePhysical += 1
+                }
+                if overrideService.hasInstalledOverride(vendorID: display.identity.vendorID, productID: display.identity.productID) {
+                    overrideKeys.insert(overrideKey(for: display))
+                }
+            }
+        }
+
+        self.cachedHiDPIGroups = hiDPIMap
+        self.cachedAllGroups = allMap
+        self.installedOverrideKeys = overrideKeys
+        self.hasBuiltinAndExternal = hasBuiltin && hasExternal
+        self.activePhysicalDisplayCount = activePhysical
+        self.currentPowerMode = DisplayPowerPlanner.currentPowerMode(displays: updated.map(DisplaySnapshot.init))
+        self.displays = updated
+    }
+
+    private func overrideKey(for display: DisplayInfo) -> String {
+        "\(display.identity.vendorHex)-\(display.identity.productHex)"
+    }
+
+    private func setTransientStatus(_ message: String) {
         lastErrorMessage = nil
         lastStatusMessage = message
+        statusDismissTask?.cancel()
+        statusDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            guard !Task.isCancelled else { return }
+            if self?.lastStatusMessage == message {
+                self?.lastStatusMessage = nil
+            }
+        }
+    }
+
+    private func showStatus(_ message: String, icon: String) {
+        setTransientStatus(message)
         showHUDIfEnabled(title: message, subtitle: nil, icon: icon)
     }
 
     private func showError(_ message: String) {
+        statusDismissTask?.cancel()
+        statusDismissTask = nil
         lastErrorMessage = message
         lastStatusMessage = nil
     }

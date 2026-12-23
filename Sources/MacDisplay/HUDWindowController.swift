@@ -38,11 +38,14 @@ private struct HUDPillView: View {
 public final class HUDWindowController {
     private var panel: NSPanel?
     private var hideWorkItem: DispatchWorkItem?
+    private var presentationToken: Int = 0
 
     public init() {}
 
     public func show(title: String, subtitle: String?, systemImage: String, duration: TimeInterval = 1.6) {
         hideWorkItem?.cancel()
+        presentationToken &+= 1
+        let token = presentationToken
 
         let hosting = NSHostingView(rootView: HUDPillView(title: title, subtitle: subtitle, systemImage: systemImage))
         let targetSize = hosting.fittingSize
@@ -69,12 +72,17 @@ public final class HUDWindowController {
         }
 
         let workItem = DispatchWorkItem { [weak self] in
-            guard let self, let panel = self.panel else { return }
+            guard let self, self.presentationToken == token, let panel = self.panel else { return }
             NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.28
                 panel.animator().alphaValue = 0.0
-            }, completionHandler: {
-                panel.orderOut(nil)
+            }, completionHandler: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, self.presentationToken == token else { return }
+                    panel.orderOut(nil)
+                    panel.contentView = nil
+                    self.panel = nil
+                }
             })
         }
         hideWorkItem = workItem

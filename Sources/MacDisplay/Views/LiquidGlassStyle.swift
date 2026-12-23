@@ -108,6 +108,34 @@ struct AppIconBadgeView: View {
     }
 }
 
+// MARK: - Adaptive Popover Surface Background
+
+private struct VisualEffectBackgroundView: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .popover
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = .popover
+        nsView.blendingMode = .behindWindow
+        nsView.state = .active
+    }
+}
+
+struct PopoverSurfaceBackground: View {
+    var body: some View {
+        ZStack {
+            VisualEffectBackgroundView()
+            Color(nsColor: .windowBackgroundColor).opacity(0.55)
+        }
+        .ignoresSafeArea()
+    }
+}
+
 // MARK: - Restrained Low-Contrast Tag
 
 struct SubtleTag: View {
@@ -116,11 +144,11 @@ struct SubtleTag: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .medium))
-            .padding(.horizontal, 5.5)
+            .font(.system(size: 10, weight: .semibold))
+            .padding(.horizontal, 6)
             .padding(.vertical, 1.5)
             .foregroundStyle(tint)
-            .background(Capsule().fill(tint.opacity(0.11)))
+            .background(Capsule().fill(tint.opacity(0.14)))
             .lineLimit(1)
             .fixedSize()
     }

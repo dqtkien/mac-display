@@ -5,7 +5,6 @@ struct DisplaysSettingsTab: View {
     @Bindable var controller: AppController
     @State private var searchText = ""
     @State private var includeLoDPI = true
-    @State private var hoveredModeID: String?
 
     private var selectedDisplay: DisplayInfo? {
         if let id = controller.selectedDisplayIDForSettings,
@@ -216,74 +215,19 @@ struct DisplaysSettingsTab: View {
                                 && $0.isHiDPI == mode.isHiDPI
                                 && abs(($0.preferredRefreshRate ?? mode.refreshRate) - mode.refreshRate) < 0.2
                         } ?? false
-                        let isHovered = hoveredModeID == mode.id
 
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(Color.accentColor)
-                                .opacity(isCurrent ? 1 : 0)
-                                .frame(width: 16)
-
-                            Text(mode.displayTitle)
-                                .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
-                                .monospacedDigit()
-                                .frame(width: 88, alignment: .leading)
-                                .lineLimit(1)
-
-                            Text(mode.backingTitle)
-                                .font(.system(size: 11.5))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .frame(width: 88, alignment: .leading)
-                                .lineLimit(1)
-
-                            if mode.isHiDPI {
-                                SubtleTag(text: "HiDPI", tint: .green)
-                            } else {
-                                SubtleTag(text: "LoDPI")
-                            }
-                            if mode.isNative {
-                                SubtleTag(text: "Native", tint: .blue)
-                            }
-
-                            Spacer()
-
-                            Text(mode.refreshRateTitle)
-                                .font(.system(size: 11.5))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-
-                            Button {
+                        ResolutionModeRow(
+                            mode: mode,
+                            isCurrent: isCurrent,
+                            isPreferred: isPreferred,
+                            isDisplayEnabled: display.isEnabled,
+                            onSelect: {
+                                controller.applyMode(mode, to: display)
+                            },
+                            onTogglePin: {
                                 controller.setPreferredMode(isPreferred ? nil : mode, for: display)
-                            } label: {
-                                Image(systemName: isPreferred ? "star.fill" : "star")
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(isPreferred ? .orange : .secondary.opacity(0.65))
-                                    .frame(width: 22, height: 22)
                             }
-                            .buttonStyle(.plain)
-                            .help(isPreferred ? "Remove preferred resolution" : "Pin as preferred resolution")
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isCurrent ? Color.accentColor.opacity(0.08) : (isHovered ? Color.primary.opacity(0.05) : Color.clear))
-                        }
-                        .contentShape(Rectangle())
-                        .onHover { hovering in
-                            if hovering {
-                                hoveredModeID = mode.id
-                            } else if hoveredModeID == mode.id {
-                                hoveredModeID = nil
-                            }
-                        }
-                        .onTapGesture {
-                            guard display.isEnabled, !isCurrent else { return }
-                            controller.applyMode(mode, to: display)
-                        }
+                        )
                     }
                 }
             }
@@ -342,7 +286,7 @@ struct DisplaysSettingsTab: View {
     }
 
     private func filteredGroups(for display: DisplayInfo) -> [DisplayResolutionGroup] {
-        let base = DisplayModeCatalog.groupedModes(display.availableModes, includeLoDPI: includeLoDPI)
+        let base = controller.groupedModes(for: display.displayID, includeLoDPI: includeLoDPI)
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !query.isEmpty else { return base }
         return base.compactMap { group in
@@ -363,6 +307,80 @@ struct DisplaysSettingsTab: View {
                 isNative: group.isNative,
                 modes: matchedModes
             )
+        }
+    }
+}
+
+private struct ResolutionModeRow: View {
+    let mode: DisplayModeInfo
+    let isCurrent: Bool
+    let isPreferred: Bool
+    let isDisplayEnabled: Bool
+    let onSelect: () -> Void
+    let onTogglePin: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Color.accentColor)
+                .opacity(isCurrent ? 1 : 0)
+                .frame(width: 16)
+
+            Text(mode.displayTitle)
+                .font(.system(size: 12.5, weight: isCurrent ? .semibold : .regular))
+                .monospacedDigit()
+                .frame(width: 88, alignment: .leading)
+                .lineLimit(1)
+
+            Text(mode.backingTitle)
+                .font(.system(size: 11.5))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .frame(width: 88, alignment: .leading)
+                .lineLimit(1)
+
+            if mode.isHiDPI {
+                SubtleTag(text: "HiDPI", tint: .green)
+            } else {
+                SubtleTag(text: "LoDPI")
+            }
+            if mode.isNative {
+                SubtleTag(text: "Native", tint: .blue)
+            }
+
+            Spacer()
+
+            Text(mode.refreshRateTitle)
+                .font(.system(size: 11.5))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            Button(action: onTogglePin) {
+                Image(systemName: isPreferred ? "star.fill" : "star")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(isPreferred ? .orange : .secondary.opacity(0.65))
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.plain)
+            .help(isPreferred ? "Remove preferred resolution" : "Pin as preferred resolution")
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(isCurrent ? Color.accentColor.opacity(0.08) : (isHovered ? Color.primary.opacity(0.05) : Color.clear))
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            isHovered = hovering
+        }
+        .onTapGesture {
+            guard isDisplayEnabled, !isCurrent else { return }
+            onSelect()
         }
     }
 }

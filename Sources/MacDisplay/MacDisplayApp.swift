@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class SettingsWindowController {
+final class SettingsWindowController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
 
     func show(controller: AppController, tab: SettingsTab? = nil, displayID: CGDirectDisplayID? = nil) {
@@ -16,8 +16,19 @@ final class SettingsWindowController {
         let window = self.window ?? createWindow(controller: controller)
         self.window = window
 
+        for other in NSApp.windows where other !== window && other.isVisible && other.className.contains("MenuBarExtra") {
+            other.orderOut(nil)
+        }
+
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, closing === window else { return }
+        closing.contentViewController = nil
+        closing.delegate = nil
+        window = nil
     }
 
     private func createWindow(controller: AppController) -> NSWindow {
@@ -34,28 +45,28 @@ final class SettingsWindowController {
         window.minSize = NSSize(width: 700, height: 500)
         window.center()
         window.isReleasedWhenClosed = false
+        window.delegate = self
         return window
     }
 }
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var controller: AppController?
+    let controller = AppController()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        controller?.start()
+        controller.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        controller?.shutdown()
+        controller.shutdown()
     }
 }
 
 @main
 struct MacDisplayApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var controller = AppController()
     private let settingsWindowController = SettingsWindowController()
 
     init() {}
@@ -63,17 +74,16 @@ struct MacDisplayApp: App {
     var body: some Scene {
         MenuBarExtra {
             MenuBarView(
-                controller: controller,
+                controller: appDelegate.controller,
                 openSettings: { tab, displayID in
-                    settingsWindowController.show(controller: controller, tab: tab, displayID: displayID)
+                    settingsWindowController.show(controller: appDelegate.controller, tab: tab, displayID: displayID)
                 }
             )
-            .onAppear {
-                appDelegate.controller = controller
-                controller.start()
-            }
         } label: {
-            Label("MacDisplay", systemImage: controller.displays.filter { !$0.isVirtual && $0.isEnabled }.count > 1 ? "display.2" : "display")
+            Label(
+                "MacDisplay",
+                systemImage: appDelegate.controller.activePhysicalDisplayCount > 1 ? "display.2" : "display"
+            )
         }
         .menuBarExtraStyle(.window)
     }

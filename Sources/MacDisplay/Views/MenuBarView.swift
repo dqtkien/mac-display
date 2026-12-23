@@ -3,10 +3,18 @@ import MacDisplayCore
 import SwiftUI
 
 struct MenuBarView: View {
+    @Environment(\.dismiss) private var dismiss
     @Bindable var controller: AppController
     let openSettings: (SettingsTab, CGDirectDisplayID?) -> Void
 
     @State private var expandedDisplayID: CGDirectDisplayID?
+
+    private func openSettingsAndDismiss(_ tab: SettingsTab, displayID: CGDirectDisplayID?) {
+        dismiss()
+        DispatchQueue.main.async {
+            openSettings(tab, displayID)
+        }
+    }
 
     private var activeCount: Int {
         controller.displays.filter(\.isEnabled).count
@@ -44,52 +52,7 @@ struct MenuBarView: View {
                 }
             }
 
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 8) {
-                    if controller.displays.isEmpty {
-                        ContentUnavailableView(
-                            "No Displays Found",
-                            systemImage: "display.trianglebadge.exclamationmark",
-                            description: Text("Click Refresh to scan connected monitors.")
-                        )
-                        .padding(.vertical, 20)
-                    } else {
-                        ForEach(controller.displays) { display in
-                            DisplayTileView(
-                                display: display,
-                                isExpanded: expandedDisplayID == display.displayID,
-                                isTurnOffBlocked: controller.isTurningOffBlocked(for: display),
-                                canTogglePower: controller.canTogglePower,
-                                showLoDPI: controller.settings.showLoDPIModesInMenu,
-                                onToggleExpand: {
-                                    withAnimation(.snappy(duration: 0.2)) {
-                                        expandedDisplayID = (expandedDisplayID == display.displayID) ? nil : display.displayID
-                                    }
-                                },
-                                onTogglePower: { enabled in
-                                    controller.setDisplayEnabled(display, enabled: enabled)
-                                },
-                                onSelectMode: { mode in
-                                    controller.applyMode(mode, to: display)
-                                },
-                                onToggleLoDPI: { show in
-                                    controller.updateSettings { $0.showLoDPIModesInMenu = show }
-                                },
-                                onSetMain: {
-                                    controller.setMainDisplay(display)
-                                },
-                                onUnmirror: {
-                                    controller.unmirrorDisplay(display)
-                                },
-                                onOpenCustomHiDPI: {
-                                    openSettings(.customHiDPI, display.displayID)
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-            .frame(maxHeight: 430)
+            displayTilesSection
 
             Divider()
 
@@ -97,6 +60,65 @@ struct MenuBarView: View {
         }
         .padding(12)
         .frame(width: 356)
+        .fixedSize(horizontal: false, vertical: true)
+        .background { PopoverSurfaceBackground() }
+    }
+
+    @ViewBuilder
+    private var displayTilesSection: some View {
+        let content = VStack(spacing: 8) {
+            if controller.displays.isEmpty {
+                ContentUnavailableView(
+                    "No Displays Found",
+                    systemImage: "display.trianglebadge.exclamationmark",
+                    description: Text("Click Refresh to scan connected monitors.")
+                )
+                .padding(.vertical, 20)
+            } else {
+                ForEach(controller.displays) { display in
+                    DisplayTileView(
+                        display: display,
+                        modeGroups: controller.groupedModes(for: display.displayID, includeLoDPI: controller.settings.showLoDPIModesInMenu),
+                        isExpanded: expandedDisplayID == display.displayID,
+                        isTurnOffBlocked: controller.isTurningOffBlocked(for: display),
+                        canTogglePower: controller.canTogglePower,
+                        showLoDPI: controller.settings.showLoDPIModesInMenu,
+                        onToggleExpand: {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                expandedDisplayID = (expandedDisplayID == display.displayID) ? nil : display.displayID
+                            }
+                        },
+                        onTogglePower: { enabled in
+                            controller.setDisplayEnabled(display, enabled: enabled)
+                        },
+                        onSelectMode: { mode in
+                            controller.applyMode(mode, to: display)
+                        },
+                        onToggleLoDPI: { show in
+                            controller.updateSettings { $0.showLoDPIModesInMenu = show }
+                        },
+                        onSetMain: {
+                            controller.setMainDisplay(display)
+                        },
+                        onUnmirror: {
+                            controller.unmirrorDisplay(display)
+                        },
+                        onOpenCustomHiDPI: {
+                            openSettingsAndDismiss(.customHiDPI, displayID: display.displayID)
+                        }
+                    )
+                }
+            }
+        }
+
+        if controller.displays.count > 4 {
+            ScrollView(.vertical, showsIndicators: true) {
+                content
+            }
+            .frame(height: 380)
+        } else {
+            content
+        }
     }
 
     private var headerSection: some View {
@@ -125,7 +147,7 @@ struct MenuBarView: View {
                 .help("Refresh Displays")
 
                 Button {
-                    openSettings(.displays, nil)
+                    openSettingsAndDismiss(.displays, displayID: nil)
                 } label: {
                     Image(systemName: "gearshape")
                         .font(.system(size: 12, weight: .medium))
@@ -214,7 +236,7 @@ struct MenuBarView: View {
                 Button("Custom HiDPI…") {
                     let target = controller.displays.first(where: { !$0.isBuiltin && !$0.isVirtual })?.displayID
                         ?? controller.displays.first?.displayID
-                    openSettings(.customHiDPI, target)
+                    openSettingsAndDismiss(.customHiDPI, displayID: target)
                 }
                 .buttonStyle(.borderless)
                 .font(.system(size: 11, weight: .medium))
@@ -223,7 +245,7 @@ struct MenuBarView: View {
                 Spacer()
 
                 Button("Settings…") {
-                    openSettings(.displays, nil)
+                    openSettingsAndDismiss(.displays, displayID: nil)
                 }
                 .buttonStyle(.borderless)
                 .font(.system(size: 11))
@@ -241,6 +263,7 @@ struct MenuBarView: View {
 
 private struct DisplayTileView: View {
     let display: DisplayInfo
+    let modeGroups: [DisplayResolutionGroup]
     let isExpanded: Bool
     let isTurnOffBlocked: Bool
     let canTogglePower: Bool
@@ -256,7 +279,7 @@ private struct DisplayTileView: View {
     private var iconName: String {
         if display.isVirtual { return "rectangle.dashed" }
         if display.isBuiltin { return "laptopcomputer" }
-        return display.isEnabled ? "display" : "display.slash"
+        return "display"
     }
 
     var body: some View {
@@ -338,7 +361,14 @@ private struct DisplayTileView: View {
                     .lineLimit(1)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.primary.opacity(0.06)))
+                    .background {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color(nsColor: .textBackgroundColor).opacity(0.65))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 0.5)
+                            }
+                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -378,16 +408,17 @@ private struct DisplayTileView: View {
         .padding(10)
         .background {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.primary.opacity(0.045))
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.78))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.55), lineWidth: 0.5)
                 }
+                .shadow(color: .black.opacity(0.05), radius: 2, y: 1)
         }
     }
 
     private var expandedModeList: some View {
-        let groups = DisplayModeCatalog.groupedModes(display.availableModes, includeLoDPI: showLoDPI)
+        let groups = modeGroups
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(showLoDPI ? "All Modes" : "HiDPI Modes")
@@ -404,7 +435,7 @@ private struct DisplayTileView: View {
                 .frame(width: 96)
             }
 
-            ScrollView {
+            ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(spacing: 2) {
                     ForEach(groups) { group in
                         if let primary = group.primaryMode {
@@ -481,9 +512,12 @@ private struct DisplayTileView: View {
                     }
                 }
             }
-            .frame(maxHeight: 165)
+            .frame(height: min(CGFloat(max(groups.count, 1)) * 26.0 + 8.0, 172.0))
         }
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.primary.opacity(0.035)))
+        .background {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+        }
     }
 }
