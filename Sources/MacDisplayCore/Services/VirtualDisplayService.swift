@@ -65,10 +65,10 @@ public final class VirtualDisplayService {
         let hash = UInt32(truncatingIfNeeded: abs(profile.id.hashValue))
         config.productID = 0x5B00 | (hash & 0x00FF)
         config.serialNumber = max(1, (hash >> 8) & 0x00FFFFFF)
-        config.logicalWidth = UInt32(max(640, profile.logicalWidth))
-        config.logicalHeight = UInt32(max(480, profile.logicalHeight))
+        config.logicalWidth = UInt32(min(max(640, profile.logicalWidth), 7680))
+        config.logicalHeight = UInt32(min(max(480, profile.logicalHeight), 4320))
         config.hiDPI = profile.isHiDPI
-        config.refreshRate = max(30.0, profile.refreshRate)
+        config.refreshRate = min(max(30.0, profile.refreshRate), 240.0)
         config.ppi = 110.0
 
         let handle: MDVirtualDisplayHandle

@@ -91,12 +91,12 @@ static NSString * const MDVirtualDisplayErrorDomain = @"com.macdisplay.virtualdi
         return nil;
     }
 
-    uint32_t logicalWidth = MAX(config.logicalWidth, 640);
-    uint32_t logicalHeight = MAX(config.logicalHeight, 480);
-    uint32_t backingWidth = config.hiDPI ? (logicalWidth * 2) : logicalWidth;
-    uint32_t backingHeight = config.hiDPI ? (logicalHeight * 2) : logicalHeight;
+    uint32_t logicalWidth = MIN(MAX(config.logicalWidth, 640u), 7680u);
+    uint32_t logicalHeight = MIN(MAX(config.logicalHeight, 480u), 4320u);
+    uint32_t backingWidth = config.hiDPI ? (logicalWidth * 2u) : logicalWidth;
+    uint32_t backingHeight = config.hiDPI ? (logicalHeight * 2u) : logicalHeight;
     double ppi = config.ppi > 10.0 ? config.ppi : 110.0;
-    double refreshRate = config.refreshRate > 1.0 ? config.refreshRate : 60.0;
+    double refreshRate = config.refreshRate > 1.0 ? MIN(MAX(config.refreshRate, 30.0), 240.0) : 60.0;
 
     // Physical size derived from logical dimensions and PPI (25.4 mm per inch).
     double widthMM = ((double)logicalWidth / ppi) * 25.4;

@@ -65,7 +65,7 @@ ${ICON_PLIST_ENTRY}
 PLIST
 
 echo "Ad-hoc signing ${APP_DIR}..."
-codesign --force --deep --sign - "${APP_DIR}"
+codesign --force --deep --options runtime --sign - "${APP_DIR}"
 touch "${APP_DIR}"
 
 echo "Built: ${APP_DIR}"

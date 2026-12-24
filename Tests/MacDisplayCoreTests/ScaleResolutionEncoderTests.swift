@@ -100,4 +100,17 @@ final class ScaleResolutionEncoderTests: XCTestCase {
         XCTAssertEqual(AspectRatioHelper.matchingHeight(forWidth: 2048, aspectRatio: 16.0 / 9.0), 1152)
         XCTAssertEqual(AspectRatioHelper.matchingHeight(forWidth: 1920, aspectRatio: 16.0 / 10.0), 1200)
     }
+
+    func testValidateSafePathRejectsControlCharacters() {
+        XCTAssertNoThrow(try DisplayOverrideService.validateSafePath("/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-10ac/DisplayProductID-41da"))
+        XCTAssertThrowsError(try DisplayOverrideService.validateSafePath(""))
+        XCTAssertThrowsError(try DisplayOverrideService.validateSafePath("/tmp/bad\npath"))
+        XCTAssertThrowsError(try DisplayOverrideService.validateSafePath("/tmp/bad\rpath"))
+        XCTAssertThrowsError(try DisplayOverrideService.validateSafePath("/tmp/bad\0path"))
+    }
+
+    func testSha256HexMatchesKnownDigest() {
+        let digest = DisplayOverrideService.sha256Hex(of: Data("abc".utf8))
+        XCTAssertEqual(digest, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    }
 }

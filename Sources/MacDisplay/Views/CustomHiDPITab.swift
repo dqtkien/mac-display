@@ -318,14 +318,15 @@ struct CustomHiDPITab: View {
                     .toggleStyle(.checkbox)
                     .font(.caption)
                 Button("Add") {
-                    guard let w = Int(newVirtualWidth), let h = Int(newVirtualHeight), w >= 640, h >= 480 else { return }
-                    let hz = Double(newVirtualHz) ?? 60.0
+                    guard let w = Int(newVirtualWidth), let h = Int(newVirtualHeight),
+                          w >= 640, w <= 7680, h >= 480, h <= 4320 else { return }
+                    let hz = min(max(Double(newVirtualHz) ?? 60.0, 30.0), 240.0)
                     let name = newVirtualName.trimmingCharacters(in: .whitespacesAndNewlines)
                     let profile = VirtualDisplayProfile(
                         name: name.isEmpty ? "\(w) × \(h) Virtual" : name,
                         logicalWidth: w,
                         logicalHeight: h,
-                        refreshRate: max(30.0, hz),
+                        refreshRate: hz,
                         isHiDPI: newVirtualHiDPI
                     )
                     controller.addVirtualProfile(profile)
